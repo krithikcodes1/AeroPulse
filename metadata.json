@@ -1,0 +1,6 @@
+{
+  "name": "Clean Air Coach",
+  "description": "A GenAI-powered assistant that helps families and communities in India navigate winter smog and urban air pollution with personalized routines, indoor air hacks, and low-emission swaps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
