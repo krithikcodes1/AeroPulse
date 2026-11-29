@@ -8,24 +8,31 @@ import {
   saveChatMessage,
   saveCommunitySubmission,
   saveFamilySubmission,
-} from './db';
+} from './db.js';
 import {
   buildFallbackChatReply,
   buildFallbackCommunityRaw,
   buildFallbackFamilyRaw,
-} from './fallbackPlans';
+} from './fallbackPlans.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+let aiClient: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI | null {
+  if (!process.env.GEMINI_API_KEY) return null;
+  if (!aiClient) {
+    aiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return aiClient;
+}
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 
@@ -602,6 +609,10 @@ function formatFriendlyError(err: any, isHi: boolean): { status: number; message
 }
 
 async function generateJsonWithFailover(prompt: string, schema: any): Promise<any> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY not configured');
+  }
   let lastError: any = null;
 
   for (const modelName of FLASH_MODELS) {
@@ -1231,7 +1242,8 @@ FORMAT INSTRUCTIONS (Under 150 words total):
       const mentioned = extractMentionedCity(String(message));
       const liveMentionedCity = mentioned ? await fetchLiveCityAqi(mentioned) : null;
 
-      if (!process.env.GEMINI_API_KEY || liveMentionedCity) {
+      const ai = getAiClient();
+      if (!ai || liveMentionedCity) {
         const fallback = buildFallbackChatReply(message, profile, liveMentionedCity);
         res.write(`data: ${JSON.stringify({ type: 'chunk', text: fallback.answer })}\n\n`);
         await sendStructuredReply(fallback);
