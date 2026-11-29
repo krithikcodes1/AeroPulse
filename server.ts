@@ -1,20 +1,19 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, GenerateContentResponse, ThinkingLevel, Type } from '@google/genai';
 import {
   listRecentSubmissions,
   saveChatMessage,
   saveCommunitySubmission,
   saveFamilySubmission,
-} from './db.ts';
+} from './db';
 import {
   buildFallbackChatReply,
   buildFallbackCommunityRaw,
   buildFallbackFamilyRaw,
-} from './fallbackPlans.ts';
+} from './fallbackPlans';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -884,12 +883,22 @@ export function createApiApp() {
     res.json(result);
   });
 
-  // 0a. List saved family & community submissions from SQLite database
-  app.get('/api/submissions', (_req: Request, res: Response) => {
+  // 0a. Health Check
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      env: process.env.VERCEL ? 'vercel' : 'local',
+      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    });
+  });
+
+  // 0b. List saved family & community submissions from SQLite database
+  app.get('/api/submissions', async (_req: Request, res: Response) => {
     try {
-      res.json({ submissions: listRecentSubmissions(20) });
+      const submissions = await listRecentSubmissions(20);
+      res.json({ submissions });
     } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to read saved submissions.' });
+      res.status(200).json({ submissions: [], warning: err?.message || 'Read fallback' });
     }
   });
 
@@ -1049,7 +1058,7 @@ Requirements:
         parsed = buildFallbackFamilyRaw(profile);
       }
       const envelope = assemblePlanEnvelope(parsed, profile);
-      saveFamilySubmission(profile, envelope);
+      await saveFamilySubmission(profile, envelope);
       planCache.set(cacheKey, envelope);
       return envelope;
     })();
@@ -1123,7 +1132,7 @@ Provide a practical pledge, 3-4 concrete commitments, 6-7 weekly actions across 
         parsed = buildFallbackCommunityRaw(communityProfile);
       }
       const envelope = assembleCommunityEnvelope(parsed, communityProfile);
-      saveCommunitySubmission(communityProfile, envelope);
+      await saveCommunitySubmission(communityProfile, envelope);
       planCache.set(cacheKey, envelope);
       return envelope;
     })();
@@ -1207,8 +1216,8 @@ FORMAT INSTRUCTIONS (Under 150 words total):
       return null;
     };
 
-    const sendStructuredReply = (structured: any) => {
-      saveChatMessage(profile, message, structured);
+    const sendStructuredReply = async (structured: any) => {
+      await saveChatMessage(profile, message, structured);
       res.write(
         `data: ${JSON.stringify({
           type: 'done',
@@ -1225,7 +1234,7 @@ FORMAT INSTRUCTIONS (Under 150 words total):
       if (!process.env.GEMINI_API_KEY || liveMentionedCity) {
         const fallback = buildFallbackChatReply(message, profile, liveMentionedCity);
         res.write(`data: ${JSON.stringify({ type: 'chunk', text: fallback.answer })}\n\n`);
-        sendStructuredReply(fallback);
+        await sendStructuredReply(fallback);
         return;
       }
 
@@ -1314,7 +1323,7 @@ FORMAT INSTRUCTIONS (Under 150 words total):
             'Does wet mopping really reduce indoor PM2.5?',
           ];
 
-      sendStructuredReply({
+      await sendStructuredReply({
         answer: answer || cleanText,
         why_it_matters: whyItMatters,
         next_step: nextStep,
@@ -1324,7 +1333,15 @@ FORMAT INSTRUCTIONS (Under 150 words total):
     } catch {
       const fallback = buildFallbackChatReply(message, profile, null);
       res.write(`data: ${JSON.stringify({ type: 'chunk', text: fallback.answer })}\n\n`);
-      sendStructuredReply(fallback);
+      await sendStructuredReply(fallback);
+    }
+  });
+
+  // Global JSON error handler so /api routes never return an HTML error page
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled API error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: err?.message || 'Internal server error' });
     }
   });
 
@@ -1337,6 +1354,7 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
