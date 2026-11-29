@@ -210,12 +210,12 @@ export const LOADING_MESSAGES: Record<Language, string[]> = {
 
 export const UI_STRINGS = {
   en: {
-    appName: 'Clean Air Coach',
+    appName: 'AeroPulse',
     tagline: 'Breathe smarter. Together.',
-    familyTab: 'My Family Plan',
+    familyTab: 'Home Assessment',
     communityTab: 'Neighborhood Plan',
     printPlan: 'Print Page',
-    aboutBtn: 'How It Works',
+    aboutBtn: 'Methodology',
     profileHeading: 'Step 1: Tell Us About Your Home',
     demoProfilesLabel: 'Try a Ready-Made Example (1 Click):',
     demoDelhi: 'Delhi Family (Heavy Smog · Score 380)',
@@ -244,8 +244,8 @@ export const UI_STRINGS = {
     generateBtn: 'Show My Family Clean Air Plan',
     generatingBtn: 'Preparing Your Plan...',
     askAiBtn: 'Ask a Question About This',
-    chatTitle: 'Ask Your Clean Air Coach',
-    chatSubtitle: 'Simple answers in plain language',
+    chatTitle: 'AeroPulse AI Assistant',
+    chatSubtitle: 'Evidence-based guidance for your air report',
     chatPlaceholder: 'Type your question here and press Enter...',
     safetyFooter:
       'General guidance, not medical advice. If you or a family member has breathing difficulty, chest pain, or severe symptoms, consult a doctor.',
@@ -263,7 +263,7 @@ export const UI_STRINGS = {
     adoptedLabel: 'steps chosen',
   },
   hi: {
-    appName: 'Clean Air Coach',
+    appName: 'AeroPulse',
     tagline: 'Breathe smarter. Together.',
     familyTab: 'परिवार की योजना',
     communityTab: 'मोहल्ला / सोसायटी योजना',

@@ -4,6 +4,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, GenerateContentResponse, ThinkingLevel, Type } from '@google/genai';
+import {
+  listRecentSubmissions,
+  saveChatMessage,
+  saveCommunitySubmission,
+  saveFamilySubmission,
+} from './db.ts';
+import {
+  buildFallbackChatReply,
+  buildFallbackCommunityRaw,
+  buildFallbackFamilyRaw,
+} from './fallbackPlans.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -376,7 +387,7 @@ function assemblePlanEnvelope(raw: any, profile: any) {
   const modules: any[] = [
     {
       type: 'risk_overview',
-      title: isHi ? '1. आज की हवा और परिवार की सुरक्षा' : "1. Today's Air & Family Safety",
+      title: isHi ? 'वायु गुणवत्ता और सुरक्षा सारांश' : 'Air Quality & Exposure Overview',
       summary: raw.summary,
       risk_level: raw.risk_level || 'High',
       key_precautions: raw.key_precautions || [],
@@ -384,41 +395,41 @@ function assemblePlanEnvelope(raw: any, profile: any) {
     },
     {
       type: 'safe_window_timeline',
-      title: isHi ? '2. बाहर जाने और खिड़कियां खोलने का सही समय' : '2. Best Times to Go Outside or Open Windows',
+      title: isHi ? 'बाहरी गतिविधि और वेंटिलेशन समय' : 'Outdoor & Ventilation Schedule',
       slots: raw.safe_windows || [],
     },
     {
       type: 'action_checklist',
-      title: isHi ? 'आज की आसान दिनचर्या' : 'Simple Daily Routine',
+      title: isHi ? 'दैनिक सुरक्षा दिनचर्या' : 'Daily Safety Protocol',
       category: 'routine',
       items: raw.routine_items || [],
     },
     {
       type: 'action_checklist',
-      title: isHi ? 'घर की हवा साफ रखने के उपाय' : 'Ways to Keep Home Air Clean',
+      title: isHi ? 'इनडोर वायु नियंत्रण' : 'Indoor Air Control',
       category: 'indoor',
       items: raw.indoor_hacks || [],
     },
     {
       type: 'action_checklist',
-      title: isHi ? 'कम धुएं वाले बेहतर विकल्प' : 'Cleaner Travel & Cooking Choices',
+      title: isHi ? 'कम-उत्सर्जन विकल्प' : 'Low-Emission Alternatives',
       category: 'swap',
       items: raw.greener_swaps || [],
     },
     {
       type: 'what_if_simulator',
-      title: isHi ? '4. बदलाव आजमाएं और देखें कितना धुआं रुकेगा' : '4. Try Changes & See How Much Smoke You Block',
+      title: isHi ? 'प्रभाव सिम्युलेटर' : 'Exposure Reduction Simulator',
       baseline_description: raw.what_if_simulator?.baseline_description || '',
       levers: raw.what_if_simulator?.levers || [],
     },
     {
       type: 'home_zone_planner',
-      title: isHi ? '5. घर के हर कमरे के लिए आसान उपाय' : '5. Room-by-Room Guide for Your Home',
+      title: isHi ? 'कमरे-वार वायु आकलन' : 'Indoor Zone Assessment',
       zones: raw.home_zones || [],
     },
     {
       type: 'swap_comparison',
-      title: isHi ? '6. पुरानी आदत बनाम बेहतर आदत' : '6. Usual Habit vs. Cleaner Choice',
+      title: isHi ? 'आदत और उत्सर्जन तुलना' : 'Habit & Exposure Comparison',
       comparisons: raw.swap_comparisons || [],
     },
   ];
@@ -427,7 +438,7 @@ function assemblePlanEnvelope(raw: any, profile: any) {
     for (const helper of raw.decision_helpers) {
       modules.push({
         type: 'guided_decision_helper',
-        title: helper.title,
+        title: isHi ? 'सुरक्षा उपकरण मार्गदर्शिका' : 'Protective Equipment Guide',
         topic: helper.topic || 'mask',
         questions: helper.questions || [],
         recommendations: helper.recommendations || [],
@@ -438,12 +449,12 @@ function assemblePlanEnvelope(raw: any, profile: any) {
   modules.push(
     {
       type: 'myth_vs_fact',
-      title: isHi ? '8. आम गलतफहमियां बनाम सच्चाई' : '8. Common Misbeliefs vs. The Real Truth',
+      title: isHi ? 'तथ्य और वैज्ञानिक जांच' : 'Evidence & Fact Check',
       cards: raw.myths_vs_facts || [],
     },
     {
       type: 'impact_summary',
-      title: isHi ? '9. आपके उपायों से कितना फायदा होगा' : '9. How Much Smoke & Dust You Avoid',
+      title: isHi ? 'अनुमानित प्रभाव सारांश' : 'Projected Impact Summary',
       exposure_reduction_percent_range: raw.impact_summary?.exposure_reduction_percent_range || '30% – 55%',
       co2e_saved_kg_per_month_range: raw.impact_summary?.co2e_saved_kg_per_month_range || '15 – 35 kg',
       explanation: raw.impact_summary?.explanation || '',
@@ -457,13 +468,14 @@ function assemblePlanEnvelope(raw: any, profile: any) {
     }
   );
 
-  return {
+    return {
     meta: {
       city: profile.city,
       aqi: Number(profile.aqi),
       aqi_band: raw.aqi_band || 'Very Poor',
       risk_level: raw.risk_level || 'High',
       language: profile.language,
+      air_stats: profile.air_stats || null,
     },
     modules,
     follow_up_chips: raw.follow_up_chips || [],
@@ -632,19 +644,352 @@ async function generateJsonWithFailover(prompt: string, schema: any): Promise<an
   throw lastError;
 }
 
-async function startServer() {
+function computeSubIndex(
+  conc: number,
+  breakpoints: Array<[number, number, number, number]>
+): number {
+  for (const [cLow, cHigh, iLow, iHigh] of breakpoints) {
+    if (conc <= cHigh) {
+      return Math.round(((iHigh - iLow) / (cHigh - cLow)) * (conc - cLow) + iLow);
+    }
+  }
+  return 500;
+}
+
+function computeIndianAqi(pollutants: {
+  pm25?: number;
+  pm10?: number;
+  no2?: number;
+  so2?: number;
+  o3?: number;
+  coUgM3?: number;
+}): number | null {
+  const pm25Breaks: Array<[number, number, number, number]> = [
+    [0, 30, 0, 50],
+    [30, 60, 51, 100],
+    [60, 90, 101, 200],
+    [90, 120, 201, 300],
+    [120, 250, 301, 400],
+    [250, 500, 401, 500],
+  ];
+  const pm10Breaks: Array<[number, number, number, number]> = [
+    [0, 50, 0, 50],
+    [50, 100, 51, 100],
+    [100, 250, 101, 200],
+    [250, 350, 201, 300],
+    [350, 430, 301, 400],
+    [430, 600, 401, 500],
+  ];
+  const no2Breaks: Array<[number, number, number, number]> = [
+    [0, 40, 0, 50],
+    [40, 80, 51, 100],
+    [80, 180, 101, 200],
+    [180, 280, 201, 300],
+    [280, 400, 301, 400],
+    [400, 800, 401, 500],
+  ];
+  const so2Breaks: Array<[number, number, number, number]> = [
+    [0, 40, 0, 50],
+    [40, 80, 51, 100],
+    [80, 380, 101, 200],
+    [380, 800, 201, 300],
+    [800, 1600, 301, 400],
+    [1600, 2400, 401, 500],
+  ];
+  const o3Breaks: Array<[number, number, number, number]> = [
+    [0, 50, 0, 50],
+    [50, 100, 51, 100],
+    [100, 168, 101, 200],
+    [168, 208, 201, 300],
+    [208, 748, 301, 400],
+    [748, 1000, 401, 500],
+  ];
+  // CPCB CO is in mg/m3 (Open-Meteo returns ug/m3, so divide by 1000)
+  const coBreaks: Array<[number, number, number, number]> = [
+    [0, 1.0, 0, 50],
+    [1.0, 2.0, 51, 100],
+    [2.0, 10, 101, 200],
+    [10, 17, 201, 300],
+    [17, 34, 301, 400],
+    [34, 50, 401, 500],
+  ];
+
+  const indices: number[] = [];
+  const pushIfValid = (val: number | undefined, breaks: Array<[number, number, number, number]>) => {
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+      indices.push(computeSubIndex(val, breaks));
+    }
+  };
+
+  pushIfValid(pollutants.pm25, pm25Breaks);
+  pushIfValid(pollutants.pm10, pm10Breaks);
+  pushIfValid(pollutants.no2, no2Breaks);
+  pushIfValid(pollutants.so2, so2Breaks);
+  pushIfValid(pollutants.o3, o3Breaks);
+  if (typeof pollutants.coUgM3 === 'number' && Number.isFinite(pollutants.coUgM3) && pollutants.coUgM3 >= 0) {
+    indices.push(computeSubIndex(pollutants.coUgM3 / 1000, coBreaks));
+  }
+
+  return indices.length > 0 ? Math.max(...indices) : null;
+}
+
+async function fetchLiveCityAqi(cityName: string): Promise<{
+  city: string;
+  aqi: number;
+  pm2_5: number | null;
+  pm10: number | null;
+  no2: number | null;
+  so2: number | null;
+  o3: number | null;
+  co: number | null;
+} | null> {
+  const trimmed = String(cityName || '').trim();
+  if (trimmed.length < 2) return null;
+
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}&count=1&language=en&format=json`
+    );
+    if (!geoRes.ok) return null;
+    const geoData: any = await geoRes.json();
+    const place = geoData?.results?.[0];
+    if (!place || typeof place.latitude !== 'number' || typeof place.longitude !== 'number') {
+      return null;
+    }
+
+    const aqiRes = await fetch(
+      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.latitude}&longitude=${place.longitude}&current=pm2_5,pm10,nitrogen_dioxide,sulphur_dioxide,ozone,carbon_monoxide,us_aqi`
+    );
+    if (!aqiRes.ok) return null;
+    const aqiData: any = await aqiRes.json();
+    const c = aqiData?.current || {};
+    const indianAqi = computeIndianAqi({
+      pm25: c.pm2_5,
+      pm10: c.pm10,
+      no2: c.nitrogen_dioxide,
+      so2: c.sulphur_dioxide,
+      o3: c.ozone,
+      coUgM3: c.carbon_monoxide,
+    });
+    const aqi = Math.min(
+      500,
+      Math.max(0, indianAqi ?? (typeof c.us_aqi === 'number' ? Math.round(c.us_aqi) : 100))
+    );
+
+    return {
+      city: place.name || trimmed,
+      aqi,
+      pm2_5: typeof c.pm2_5 === 'number' ? Math.round(c.pm2_5 * 10) / 10 : null,
+      pm10: typeof c.pm10 === 'number' ? Math.round(c.pm10 * 10) / 10 : null,
+      no2: typeof c.nitrogen_dioxide === 'number' ? Math.round(c.nitrogen_dioxide * 10) / 10 : null,
+      so2: typeof c.sulphur_dioxide === 'number' ? Math.round(c.sulphur_dioxide * 10) / 10 : null,
+      o3: typeof c.ozone === 'number' ? Math.round(c.ozone * 10) / 10 : null,
+      co: typeof c.carbon_monoxide === 'number' ? Math.round((c.carbon_monoxide / 1000) * 100) / 100 : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function computeEffectiveExposureScore(outdoorAqi: number, profile: any): number {
+  let score = Number(outdoorAqi) || 100;
+
+  // Cooking fuel impact on indoor PM2.5
+  const fuel = String(profile?.cookingFuel || 'lpg');
+  if (fuel === 'chulha') score += 42;
+  else if (fuel === 'lpg') score += 8;
+  else if (fuel === 'png') score += 4;
+  else if (fuel === 'induction') score -= 4;
+
+  // Window sealing & floor level
+  const win = String(profile?.windowType || 'standard');
+  if (win === 'leaky') score += 18;
+  else if (win === 'standard') score += 5;
+  else if (win === 'sealed') score -= 14;
+
+  const floor = Number(profile?.floorLevel ?? 0);
+  if (floor === 0) score += 8;
+  else if (floor >= 6) score -= 7;
+
+  // Cooling / filtration
+  const cooling = String(profile?.cooling || 'fan');
+  if (cooling === 'purifier') score -= 34;
+  else if (cooling === 'ac') score -= 12;
+  else if (cooling === 'fan') score += 4;
+  else if (cooling === 'none') score += 8;
+
+  // Multi-mode commute exposure (averaged across selected transport modes)
+  const modes: string[] =
+    Array.isArray(profile?.commuteModes) && profile.commuteModes.length > 0
+      ? profile.commuteModes
+      : [String(profile?.commute || 'car')];
+  const modeDeltaMap: Record<string, number> = {
+    'two-wheeler': 14,
+    walk: 14,
+    cycle: 14,
+    bus: 7,
+    local_train: 6,
+    car: 2,
+    metro: -5,
+    wfh: -15,
+  };
+  const avgCommuteDelta =
+    modes.reduce((sum, m) => sum + (modeDeltaMap[m] ?? 2), 0) / modes.length;
+  score += avgCommuteDelta;
+
+  // Indoor plants, indoor smoke, outdoor duration & surrounding dust/traffic
+  if (profile?.indoorPlants) score -= 3;
+  if (profile?.indoorSmoke) score += 28;
+
+  const outdoorHours = String(profile?.outdoorHours || 'medium');
+  if (outdoorHours === 'low') score -= 12;
+  else if (outdoorHours === 'high') score += 22;
+
+  const surroundings = String(profile?.surroundings || 'green');
+  if (surroundings === 'traffic') score += 20;
+  else if (surroundings === 'construction') score += 32;
+  else if (surroundings === 'green') score -= 8;
+
+  const members =
+    (Number(profile?.adults) || 0) +
+    (Number(profile?.children) || 0) +
+    (Number(profile?.elderly) || 0);
+  if (members >= 5) score += 4;
+
+  if (profile?.conditions?.asthma) score += 8;
+  if (profile?.conditions?.heart) score += 6;
+  if (profile?.conditions?.pregnancy) score += 6;
+  if (profile?.conditions?.allergies) score += 5;
+
+  return Math.min(500, Math.max(0, Math.round(score)));
+}
+
+export function createApiApp() {
   const app = express();
-  const PORT = 3000;
 
   app.use(express.json({ limit: '2mb' }));
 
+  // 0. Live City Name -> Predicted Indian AQI Lookup
+  app.get('/api/city-aqi', async (req: Request, res: Response) => {
+    const city = String(req.query.city || '').trim();
+    if (city.length < 2) {
+      res.status(400).json({ error: 'City name must be at least 2 characters.' });
+      return;
+    }
+    const result = await fetchLiveCityAqi(city);
+    if (!result) {
+      res.status(404).json({ error: `Could not predict AQI for "${city}".` });
+      return;
+    }
+    res.json(result);
+  });
+
+  // 0a. List saved family & community submissions from SQLite database
+  app.get('/api/submissions', (_req: Request, res: Response) => {
+    try {
+      res.json({ submissions: listRecentSubmissions(20) });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to read saved submissions.' });
+    }
+  });
+
+  // 0. Live Location Reverse-Geocode + Indian AQI Lookup
+  app.get('/api/location-aqi', async (req: Request, res: Response) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180
+    ) {
+      res.status(400).json({ error: 'Valid lat and lon query parameters are required.' });
+      return;
+    }
+
+    try {
+      const [aqiRes, geoRes] = await Promise.allSettled([
+        fetch(
+          `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,pm10,us_aqi`
+        ),
+        fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`
+        ),
+      ]);
+
+      let pm25: number | undefined;
+      let pm10: number | undefined;
+      let usAqi: number | undefined;
+
+      if (aqiRes.status === 'fulfilled' && aqiRes.value.ok) {
+        const aqiData: any = await aqiRes.value.json();
+        pm25 = aqiData?.current?.pm2_5;
+        pm10 = aqiData?.current?.pm10;
+        usAqi = aqiData?.current?.us_aqi;
+      }
+
+      let city = '';
+      if (geoRes.status === 'fulfilled' && geoRes.value.ok) {
+        const geoData: any = await geoRes.value.json();
+        city =
+          geoData?.city ||
+          geoData?.locality ||
+          geoData?.principalSubdivision ||
+          '';
+      }
+
+      const indianAqi = computeIndianAqi({ pm25, pm10 });
+      const aqi = Math.min(
+        500,
+        Math.max(0, indianAqi ?? (typeof usAqi === 'number' ? Math.round(usAqi) : 100))
+      );
+
+      res.json({
+        city: city || 'Current Location',
+        aqi,
+        pm2_5: pm25 ?? null,
+        pm10: pm10 ?? null,
+        lat,
+        lon,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Unable to fetch live air quality for this location.',
+      });
+    }
+  });
+
   // 1. Generate Family Personalized Plan (with deduplication, caching, Flash failover, and 1x retry on malformed JSON)
   app.post('/api/plan', async (req: Request, res: Response) => {
-    const { profile } = req.body;
-    if (!profile) {
+    const { profile: rawProfile } = req.body;
+    if (!rawProfile) {
       res.status(400).json({ error: 'Missing household profile in request body.' });
       return;
     }
+
+    // Automatically resolve live/predicted AQI for the entered city name,
+    // then adjust for household inputs (cooking, windows, floor, cooling, commute, health)
+    const predicted = await fetchLiveCityAqi(rawProfile.city);
+    const outdoorAqi = predicted ? predicted.aqi : Number(rawProfile.aqi) || 100;
+    const effectiveScore = computeEffectiveExposureScore(outdoorAqi, rawProfile);
+    const profile = {
+      ...rawProfile,
+      outdoorAqi,
+      aqi: effectiveScore,
+      air_stats: {
+        outdoor_aqi: outdoorAqi,
+        household_score: effectiveScore,
+        pm2_5: predicted?.pm2_5 ?? null,
+        pm10: predicted?.pm10 ?? null,
+        no2: predicted?.no2 ?? null,
+        so2: predicted?.so2 ?? null,
+        o3: predicted?.o3 ?? null,
+        co: predicted?.co ?? null,
+      },
+    };
 
     const cacheKey = `plan:${JSON.stringify(profile)}`;
     if (planCache.has(cacheKey)) {
@@ -693,8 +1038,18 @@ Requirements:
 7. Include 5-6 myths_vs_facts cards.`;
 
     const taskPromise = (async () => {
-      const parsed = await generateJsonWithFailover(prompt, planResponseSchema);
+      let parsed: any;
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          parsed = await generateJsonWithFailover(prompt, planResponseSchema);
+        } catch {
+          parsed = buildFallbackFamilyRaw(profile);
+        }
+      } else {
+        parsed = buildFallbackFamilyRaw(profile);
+      }
       const envelope = assemblePlanEnvelope(parsed, profile);
+      saveFamilySubmission(profile, envelope);
       planCache.set(cacheKey, envelope);
       return envelope;
     })();
@@ -757,8 +1112,18 @@ ${communityProfile.customFocus ? `- Special Community Idea to Include: ${communi
 Provide a practical pledge, 3-4 concrete commitments, 6-7 weekly actions across Weeks 1-4 with specific owners (committee, volunteers, residents, management), a low-cost starter checklist, a transit/carpool roster idea with sample slots, common-area greening ideas, construction dust & waste burning rules, reporting tips, and a WhatsApp-ready shareable summary.`;
 
     const taskPromise = (async () => {
-      const parsed = await generateJsonWithFailover(prompt, communityResponseSchema);
+      let parsed: any;
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          parsed = await generateJsonWithFailover(prompt, communityResponseSchema);
+        } catch {
+          parsed = buildFallbackCommunityRaw(communityProfile);
+        }
+      } else {
+        parsed = buildFallbackCommunityRaw(communityProfile);
+      }
       const envelope = assembleCommunityEnvelope(parsed, communityProfile);
+      saveCommunitySubmission(communityProfile, envelope);
       planCache.set(cacheKey, envelope);
       return envelope;
     })();
@@ -825,7 +1190,45 @@ FORMAT INSTRUCTIONS (Under 150 words total):
 3. Third paragraph: A single line starting with "${isHi ? 'अगला कदम:' : 'Next step:'}" giving one immediate action they can take today.
 4. If the user describes medical symptoms (breathlessness, chest pain, severe wheezing, emergency), explicitly add "[NEEDS_DOCTOR]" at the very end.`;
 
+    const extractMentionedCity = (text: string): string | null => {
+      const m = text.match(
+        /(?:i live in|live in|stay in|from|air in|weather in|aqi in|aqi of|quality in|about)\s+([a-zA-Z][a-zA-Z\s]{1,28})/i
+      );
+      if (m && m[1]) {
+        return m[1].replace(/\b(today|now|please|currently)\b/gi, '').trim();
+      }
+      const cleaned = text.replace(/[^a-zA-Z\s]/g, '').trim();
+      if (cleaned.split(/\s+/).length <= 2 && cleaned.length >= 3 && cleaned.length <= 24) {
+        const stopWords = new Set(['hi', 'hello', 'hey', 'help', 'thanks', 'thank you', 'ok', 'yes', 'no']);
+        if (!stopWords.has(cleaned.toLowerCase())) {
+          return cleaned;
+        }
+      }
+      return null;
+    };
+
+    const sendStructuredReply = (structured: any) => {
+      saveChatMessage(profile, message, structured);
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'done',
+          structured,
+        })}\n\n`
+      );
+      res.end();
+    };
+
     try {
+      const mentioned = extractMentionedCity(String(message));
+      const liveMentionedCity = mentioned ? await fetchLiveCityAqi(mentioned) : null;
+
+      if (!process.env.GEMINI_API_KEY || liveMentionedCity) {
+        const fallback = buildFallbackChatReply(message, profile, liveMentionedCity);
+        res.write(`data: ${JSON.stringify({ type: 'chunk', text: fallback.answer })}\n\n`);
+        sendStructuredReply(fallback);
+        return;
+      }
+
       let streamResponse: any = null;
       let lastStreamErr: any = null;
 
@@ -911,30 +1314,27 @@ FORMAT INSTRUCTIONS (Under 150 words total):
             'Does wet mopping really reduce indoor PM2.5?',
           ];
 
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'done',
-          structured: {
-            answer: answer || cleanText,
-            why_it_matters: whyItMatters,
-            next_step: nextStep,
-            suggested_chips: defaultFollowUps,
-            needs_doctor: needsDoctor,
-          },
-        })}\n\n`
-      );
-      res.end();
-    } catch (err: any) {
-      const formatted = formatFriendlyError(err, isHi);
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'error',
-          error: formatted.message,
-        })}\n\n`
-      );
-      res.end();
+      sendStructuredReply({
+        answer: answer || cleanText,
+        why_it_matters: whyItMatters,
+        next_step: nextStep,
+        suggested_chips: defaultFollowUps,
+        needs_doctor: needsDoctor,
+      });
+    } catch {
+      const fallback = buildFallbackChatReply(message, profile, null);
+      res.write(`data: ${JSON.stringify({ type: 'chunk', text: fallback.answer })}\n\n`);
+      sendStructuredReply(fallback);
     }
   });
+
+  return app;
+}
+
+export const app = createApiApp();
+
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -951,8 +1351,12 @@ FORMAT INSTRUCTIONS (Under 150 words total):
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Clean Air Coach server running on http://0.0.0.0:${PORT}`);
+    console.log(`AeroPulse server running on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

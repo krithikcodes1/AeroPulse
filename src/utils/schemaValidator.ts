@@ -60,6 +60,7 @@ export function validatePlanEnvelope(data: any): UniversalPlanEnvelope {
         ? data.meta.risk_level
         : 'High') as any,
       language: data.meta.language === 'hi' ? 'hi' : 'en',
+      air_stats: data.meta.air_stats || null,
     },
     modules: validModules,
     follow_up_chips: Array.isArray(data.follow_up_chips)
@@ -93,6 +94,7 @@ export function validateCommunityEnvelope(data: any): UniversalCommunityEnvelope
         ? data.meta.risk_level
         : 'High') as any,
       language: data.meta.language === 'hi' ? 'hi' : 'en',
+      air_stats: data.meta.air_stats || null,
     },
     modules: validModules,
     follow_up_chips: Array.isArray(data.follow_up_chips)

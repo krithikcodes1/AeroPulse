@@ -43,7 +43,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       : DEFAULT_CHAT_CHIPS[profile.language];
 
   useEffect(() => {
-    if (scrollContainerRef.current) {
+    if (messages.length > 0 && scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, [messages, isStreaming]);
@@ -69,7 +69,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   return (
     <aside
       aria-label={t.chatTitle}
-      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col h-[580px] lg:h-[calc(100vh-8.5rem)] lg:sticky lg:top-20 overflow-hidden"
+      className={`bg-white/80 dark:bg-slate-900/75 backdrop-blur-md border border-emerald-950/10 dark:border-emerald-400/15 shadow-sm rounded-2xl flex flex-col overflow-hidden ${
+        onCloseMobileDrawer
+          ? 'max-h-[85vh]'
+          : 'lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]'
+      }`}
     >
       {/* Header */}
       <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-900">
@@ -91,7 +95,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             type="button"
             onClick={onCloseMobileDrawer}
             aria-label="Close chat panel"
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 lg:hidden cursor-pointer"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -102,11 +106,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       <div
         ref={scrollContainerRef}
         aria-live="polite"
-        className="flex-1 overflow-y-auto p-4 space-y-4"
+        className={`flex-1 min-h-0 p-3.5 space-y-3 ${
+          messages.length > 0 || onCloseMobileDrawer ? 'overflow-y-auto' : ''
+        }`}
       >
         {messages.length === 0 ? (
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-teal-50/80 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/70 text-sm text-slate-800 dark:text-slate-200 space-y-1.5 leading-relaxed">
+          <div className="space-y-3">
+            <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/70 text-xs sm:text-sm text-slate-800 dark:text-slate-200 space-y-1 leading-relaxed">
               <div className="font-bold text-teal-900 dark:text-teal-200 flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 shrink-0" />
                 <span>
@@ -122,18 +128,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
                 {isHi ? 'आम सवाल (पूछने के लिए टैप करें):' : 'Common Questions (Tap one to ask):'}
               </div>
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 {chipsToShow.map((chip, idx) => (
                   <button
                     key={idx}
                     type="button"
                     disabled={isStreaming}
                     onClick={() => onSendMessage(chip)}
-                    className="text-left px-3.5 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:border-teal-600 text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors cursor-pointer flex items-center justify-between gap-2 min-h-[48px]"
+                    className="text-left px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:border-teal-600 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors cursor-pointer flex items-center justify-between gap-2 min-h-[42px]"
                   >
                     <span>{chip}</span>
                     <ArrowRight className="w-4 h-4 text-teal-600 shrink-0" />
@@ -234,7 +240,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 pl-1 font-medium">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-teal-600 animate-ping" />
             <span>
-              {isHi ? 'क्लीन एयर कोच जवाब लिख रहा है...' : 'Clean Air Coach is writing...'}
+              {isHi ? 'AeroPulse AI जवाब लिख रहा है...' : 'AeroPulse AI is writing...'}
             </span>
           </div>
         )}

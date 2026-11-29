@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActionChecklistModule,
   ChecklistItem,
@@ -67,7 +67,31 @@ export const RiskOverviewCard: React.FC<{
   // SVG gauge math (0-500 scale)
   const radius = 56;
   const circumference = Math.PI * radius; // semi-circle
-  const pct = Math.min(1, Math.max(0, props.meta.aqi / 500));
+  const targetAqi = Math.min(500, Math.max(0, Number(props.meta.aqi) || 0));
+  const [animatedAqi, setAnimatedAqi] = useState<number>(0);
+
+  useEffect(() => {
+    let rafId = 0;
+    const startVal = animatedAqi;
+    const startTime = performance.now();
+    const duration = 900;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setAnimatedAqi(startVal + (targetAqi - startVal) * eased);
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetAqi]);
+
+  const pct = Math.min(1, Math.max(0, animatedAqi / 500));
   const strokeDashoffset = circumference * (1 - pct);
 
   const plainRiskLabel = (level: string) => {
@@ -105,12 +129,12 @@ export const RiskOverviewCard: React.FC<{
                 strokeLinecap="round"
                 strokeDasharray={circumference}
                 strokeDashoffset={strokeDashoffset}
-                className="transition-all duration-500 ease-out"
+                style={{ filter: `drop-shadow(0 0 8px ${aqiInfo.hex}66)` }}
               />
             </svg>
             <div className="absolute bottom-1 text-center">
               <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white leading-none">
-                {props.meta.aqi}
+                {Math.round(animatedAqi)}
               </div>
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
                 {isHi ? 'हवा का स्कोर (0-500)' : 'Air Score (0-500)'}
@@ -422,33 +446,6 @@ export const ActionChecklistCard: React.FC<{
               {item.why}
             </p>
           </div>
-
-          {/* Large, Easy-to-Tap Checkbox Button */}
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={isChecked}
-            onClick={() => {
-              props.onToggleChecklistItem(item.id);
-              props.onMarkModuleInteracted(`action_checklist_${module.category}`);
-            }}
-            className={`px-4 py-2.5 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 shrink-0 cursor-pointer transition-colors min-h-[46px] ${
-              isChecked
-                ? 'bg-teal-700 text-white border-teal-700'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-700 hover:border-teal-600'
-            }`}
-          >
-            <span
-              className={`w-5 h-5 rounded flex items-center justify-center border ${
-                isChecked
-                  ? 'bg-white text-teal-700 border-white'
-                  : 'bg-white dark:bg-slate-900 border-slate-400 dark:border-slate-500'
-              }`}
-            >
-              {isChecked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-            </span>
-            <span>{isChecked ? (isHi ? 'चुना गया ✓' : 'Chosen ✓') : t.illDoThis}</span>
-          </button>
         </div>
 
         {/* Step-by-step instructions expander */}
@@ -767,7 +764,7 @@ export const HomeZonePlannerCard: React.FC<{
 
             <div className="space-y-1.5">
               <div className="text-sm font-bold text-red-700 dark:text-red-400">
-                {isHi ? 'इस कमरे में धुआं या धूल कहां से आती है:' : 'Where dust or smoke comes from in this room:'}
+                {isHi ? 'प्रमुख प्रदूषण स्रोत:' : 'Primary Pollution Sources:'}
               </div>
               <ul className="list-disc pl-5 text-sm text-slate-700 dark:text-slate-200 space-y-1">
                 {(activeZone.top_risks || []).map((r, i) => (
@@ -778,7 +775,7 @@ export const HomeZonePlannerCard: React.FC<{
 
             <div className="space-y-2 pt-1">
               <div className="text-sm font-bold text-teal-800 dark:text-teal-300">
-                {isHi ? 'आसान समाधान:' : 'What you can do today:'}
+                {isHi ? 'अनुशंसित उपाय:' : 'Recommended Interventions:'}
               </div>
               <div className="space-y-2.5">
                 {(activeZone.quick_fixes || []).map((qf, i) => (
@@ -1142,30 +1139,27 @@ export const ImpactSummaryCard: React.FC<{
           </div>
         </div>
 
-        {/* Card 3: Chosen Daily Steps */}
+        {/* Card 3: Total Recommended Steps */}
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-3">
           <div>
             <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {isHi ? 'आपके द्वारा चुने गए उपाय' : 'Daily Steps You Selected'}
+              {isHi ? 'कुल सुझाए गए उपाय' : 'Tailored Actions in Report'}
             </div>
             <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white mt-1">
-              {liveImpact.adoptedTipsCount}{' '}
+              {liveImpact.totalTips}{' '}
               <span className="text-base font-normal text-slate-500">
-                / {liveImpact.totalTips}
+                {isHi ? 'कदम' : 'steps'}
               </span>
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-400">
               {isHi
-                ? 'जैसे-जैसे आप ऊपर सूची में उपाय चुनते हैं, यह अनुमान अपने-आप अपडेट होता है।'
-                : 'Updates automatically as you tick "I\'ll do this" on the steps above.'}
+                ? 'सुबह-शाम की दिनचर्या, घर की हवा और यात्रा विकल्पों के लिए तैयार।'
+                : 'Covers daily routine, indoor air care, and cleaner travel swaps.'}
             </div>
           </div>
 
           <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-            <div
-              style={{ width: `${liveImpact.completionPct}%` }}
-              className="h-full bg-teal-600 transition-all duration-300 rounded-full"
-            />
+            <div className="h-full w-full bg-emerald-600 rounded-full" />
           </div>
         </div>
       </div>
@@ -1182,8 +1176,8 @@ export const ImpactSummaryCard: React.FC<{
             <Info className="w-4 h-4 text-teal-600 shrink-0" />
             <span>
               {isHi
-                ? 'हमने यह हिसाब कैसे लगाया? (सरल जानकारी)'
-                : 'How we calculated these numbers (In simple words)'}
+                ? 'गणना पद्धति और आधार'
+                : 'Methodology & Estimation Basis'}
             </span>
           </span>
           {showAssumptions ? (

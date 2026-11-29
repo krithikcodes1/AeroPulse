@@ -4,6 +4,16 @@ export type ImpactLevel = 'High' | 'Medium' | 'Low';
 export type CostLevel = 'Free' | 'Low' | 'Medium' | 'High';
 export type EffortLevel = 'Easy' | 'Moderate' | 'Hard';
 
+export type CommuteMode =
+  | 'walk'
+  | 'cycle'
+  | 'two-wheeler'
+  | 'car'
+  | 'bus'
+  | 'metro'
+  | 'local_train'
+  | 'wfh';
+
 export interface FamilyProfile {
   city: string;
   aqi: number;
@@ -16,13 +26,17 @@ export interface FamilyProfile {
     pregnancy: boolean;
     allergies: boolean;
   };
-  commute: 'walk' | 'cycle' | 'two-wheeler' | 'car' | 'bus' | 'metro' | 'wfh';
+  commute: CommuteMode;
+  commuteModes?: CommuteMode[];
   homeType: 'house' | 'apartment';
   floorLevel: number;
   windowType: 'sealed' | 'standard' | 'leaky';
   cooling: 'ac' | 'purifier' | 'fan' | 'none';
   cookingFuel: 'lpg' | 'induction' | 'png' | 'chulha';
   indoorPlants: boolean;
+  outdoorHours?: 'low' | 'medium' | 'high';
+  surroundings?: 'green' | 'traffic' | 'construction';
+  indoorSmoke?: boolean;
   budget: 'Low' | 'Medium' | 'High';
   language: Language;
 }
@@ -42,12 +56,24 @@ export interface CommunityProfile {
   customFocus?: string;
 }
 
+export interface AirStats {
+  outdoor_aqi: number;
+  household_score: number;
+  pm2_5: number | null;
+  pm10: number | null;
+  no2: number | null;
+  so2: number | null;
+  o3: number | null;
+  co: number | null;
+}
+
 export interface PlanMeta {
   city: string;
   aqi: number;
   aqi_band: string;
   risk_level: RiskLevel;
   language: Language;
+  air_stats?: AirStats | null;
 }
 
 export interface RiskOverviewModule {
